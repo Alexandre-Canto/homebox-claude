@@ -2,27 +2,26 @@
 """
 Import a Notion "Home Inventory" database export (.zip) into Homebox.
 
-Notion exports a database as a ZIP containing a CSV (plus a per-row folder of
-markdown files we don't need). This script reads that CSV, maps its columns to
-Homebox's native bulk-import format, and uploads it via the /entities/import
-endpoint — which auto-creates any missing Locations and Tags.
+Notion exports a database as a ZIP (sometimes a ZIP-within-a-ZIP) containing one
+or more CSVs plus a per-row folder of HTML/markdown we don't need. This script
+finds the inventory CSV, maps its columns to Homebox's native bulk-import format,
+and uploads it via /entities/import — which auto-creates missing Locations/Tags.
 
-Column mapping (Notion -> Homebox):
-    Name     -> HB.name          (required)
-    Location -> HB.location      (required; created if missing)
-    Brand    -> HB.manufacturer
-    Owner    -> HB.tags as "Owner: <value>"  (tag created if missing)
+Column mapping (auto-detected; English and Portuguese headers supported):
+    Name / Item             -> HB.name          (required)
+    Location / Selecionar   -> HB.location      (required; created if missing)
+    Brand / Marca           -> HB.manufacturer  ("-", "nd", etc. treated as empty)
+    Owner / Proprietário    -> HB.tags as "Owner: <value>"  (tag created if missing)
 
 Multiple owners in one cell (comma-separated) become multiple "Owner: X" tags.
+Override detection with --name-col/--brand-col/--owner-col/--location-col.
 
 Usage:
-    python3 notion_to_homebox.py --zip /path/to/export.zip \
+    python3 notion_to_homebox.py --zip export.zip --dry-run
+    python3 notion_to_homebox.py --zip export.zip \
         --url http://localhost:3100 --username you@example.com --password 'secret'
 
-    # Preview the generated Homebox TSV without uploading:
-    python3 notion_to_homebox.py --zip export.zip --dry-run
-
-Only the Python standard library is used (no pip installs required).
+Standard library only (no pip installs).
 """
 
 import argparse
@@ -31,85 +30,111 @@ import io
 import json
 import os
 import sys
-import tempfile
 import uuid
 import zipfile
 from urllib import request, error
 
-# Homebox bulk-import columns we emit. Order is cosmetic.
 HB_HEADERS = ["HB.import_ref", "HB.name", "HB.location", "HB.manufacturer", "HB.tags", "HB.quantity"]
 
-# Notion column -> our internal key. Matching is case-insensitive and trims spaces.
-NOTION_FIELDS = {
-    "name": "name",
-    "owner": "owner",
-    "brand": "brand",
-    "location": "location",
+# internal key -> accepted header names (matched case-insensitively, exact or prefix)
+FIELD_ALIASES = {
+    "name": ["name", "item", "nome", "titulo", "título"],
+    "brand": ["brand", "marca", "manufacturer", "fabricante"],
+    "owner": ["owner", "proprietário", "proprietario", "dono", "responsável", "responsavel"],
+    "location": ["location", "localização", "localizacao", "local", "selecionar", "room", "divisão", "divisao"],
 }
+
+# Brand cell values that mean "no brand".
+BRAND_EMPTY = {"", "-", "–", "—", "nd", "n/d", "na", "n/a", "none", "sem marca", "."}
 
 
 def log(msg):
     print(msg, file=sys.stderr, flush=True)
 
 
-def find_csv_in_zip(zip_path):
-    """Return (csv_bytes, member_name). Picks the most plausible database CSV."""
-    with zipfile.ZipFile(zip_path) as zf:
-        csvs = [n for n in zf.namelist() if n.lower().endswith(".csv")]
-        if not csvs:
-            raise SystemExit(f"No .csv found inside {zip_path}")
-        # Notion may include an "_all.csv" (full export) — prefer it; otherwise the
-        # shallowest CSV (fewest path separators), then the largest.
-        def rank(n):
-            return (0 if n.lower().endswith("_all.csv") else 1, n.count("/"))
-        csvs.sort(key=rank)
-        chosen = csvs[0]
-        if len(csvs) > 1:
-            log(f"Multiple CSVs found; using '{chosen}'. Others: {csvs[1:]}")
-        return zf.read(chosen), chosen
+def iter_csvs(zip_bytes, prefix=""):
+    """Recursively yield (member_name, csv_bytes) from a zip, descending into nested zips."""
+    zf = zipfile.ZipFile(io.BytesIO(zip_bytes))
+    for n in zf.namelist():
+        low = n.lower()
+        if low.endswith(".csv"):
+            yield prefix + n, zf.read(n)
+        elif low.endswith(".zip"):
+            yield from iter_csvs(zf.read(n), prefix + n + "::")
 
 
-def normalize_headers(fieldnames):
-    """Map the Notion CSV's real headers to our internal keys.
+def find_inventory_csv(zip_path, prefer="inventory", csv_name=None):
+    """Return (csv_bytes, member_name), preferring the inventory CSV."""
+    with open(zip_path, "rb") as f:
+        all_csvs = list(iter_csvs(f.read()))
+    if not all_csvs:
+        raise SystemExit(f"No .csv found inside {zip_path} (even after unwrapping nested zips).")
 
-    Notion headers can carry emoji/extra words (e.g. 'Owner ', 'Brand'). We match
-    by case-insensitive substring on the known field names.
-    """
+    if csv_name:  # explicit substring filter wins
+        matches = [c for c in all_csvs if csv_name.lower() in c[0].lower()]
+        if not matches:
+            raise SystemExit(f"No CSV matching --csv-name '{csv_name}'. Found: {[c[0] for c in all_csvs]}")
+        all_csvs = matches
+
+    def rank(item):
+        name = item[0].lower()
+        return (
+            0 if prefer in name else 1,          # prefer e.g. "inventory"
+            0 if name.endswith("_all.csv") else 1,
+            name.count("/"),
+        )
+    all_csvs.sort(key=rank)
+    chosen = all_csvs[0]
+    if len(all_csvs) > 1:
+        log(f"Multiple CSVs present; using '{chosen[0]}'.")
+        for c in all_csvs[1:]:
+            log(f"  (ignored: {c[0]})")
+    return chosen[1], chosen[0]
+
+
+def resolve_columns(fieldnames, overrides):
+    """Map internal keys -> actual CSV header. overrides: dict key->header (exact)."""
     mapping = {}
-    for raw in fieldnames or []:
-        key = raw.strip().lower()
-        for needle, internal in NOTION_FIELDS.items():
-            if key == needle or key.startswith(needle):
-                mapping[internal] = raw
+    headers = fieldnames or []
+    lower = {h.strip().lower(): h for h in headers}
+    for key, aliases in FIELD_ALIASES.items():
+        if overrides.get(key):
+            if overrides[key] not in headers:
+                raise SystemExit(f"--{key}-col '{overrides[key]}' not in headers: {headers}")
+            mapping[key] = overrides[key]
+            continue
+        for h_low, h_real in lower.items():
+            if any(h_low == a or h_low.startswith(a) for a in aliases):
+                mapping[key] = h_real
                 break
-    missing = [f for f in ("name", "location") if f not in mapping]
+    missing = [k for k in ("name", "location") if k not in mapping]
     if missing:
         raise SystemExit(
-            f"Could not find required column(s) {missing} in CSV headers: {fieldnames}"
+            f"Could not auto-detect required column(s) {missing}.\n"
+            f"Headers found: {headers}\n"
+            f"Use --name-col/--location-col to set them explicitly."
         )
     return mapping
 
 
-def build_tsv(csv_bytes, default_location="Unsorted"):
-    """Transform Notion CSV bytes into Homebox TSV text. Returns (tsv, row_count)."""
-    text = csv_bytes.decode("utf-8-sig")  # strip BOM if present
+def build_tsv(csv_bytes, cols, default_location="Unsorted"):
+    text = csv_bytes.decode("utf-8-sig")
     reader = csv.DictReader(io.StringIO(text))
-    cols = normalize_headers(reader.fieldnames)
-
     out = io.StringIO()
-    # TSV avoids escaping commas inside tag values like "Owner: Alexandre".
     writer = csv.writer(out, delimiter="\t", lineterminator="\n")
     writer.writerow(HB_HEADERS)
 
-    count = 0
-    skipped = 0
+    count = skipped = 0
     for row in reader:
         name = (row.get(cols["name"], "") or "").strip()
         if not name:
             skipped += 1
             continue
         location = (row.get(cols.get("location", ""), "") or "").strip() or default_location
+
         brand = (row.get(cols.get("brand", ""), "") or "").strip()
+        if brand.lower() in BRAND_EMPTY:
+            brand = ""
 
         tags = ""
         owner_raw = (row.get(cols.get("owner", ""), "") or "").strip()
@@ -121,18 +146,14 @@ def build_tsv(csv_bytes, default_location="Unsorted"):
         count += 1
 
     if skipped:
-        log(f"Skipped {skipped} row(s) with no Name.")
+        log(f"Skipped {skipped} row(s) with no name.")
     return out.getvalue(), count
 
 
 def login(base_url, username, password):
     body = json.dumps({"username": username, "password": password, "stayLoggedIn": True}).encode()
-    req = request.Request(
-        f"{base_url}/api/v1/users/login",
-        data=body,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
+    req = request.Request(f"{base_url}/api/v1/users/login", data=body,
+                          headers={"Content-Type": "application/json"}, method="POST")
     try:
         with request.urlopen(req, timeout=30) as resp:
             data = json.loads(resp.read())
@@ -141,7 +162,7 @@ def login(base_url, username, password):
     token = data.get("token")
     if not token:
         raise SystemExit(f"Login response had no token: {data}")
-    return token  # Homebox uses this verbatim as the Authorization header.
+    return token  # used verbatim as the Authorization header
 
 
 def upload_import(base_url, token, tsv_text):
@@ -157,15 +178,10 @@ def upload_import(base_url, token, tsv_text):
     w(tsv_text)
     w(f"\r\n--{boundary}--\r\n")
 
-    req = request.Request(
-        f"{base_url}/api/v1/entities/import",
-        data=payload.getvalue(),
-        headers={
-            "Authorization": token,
-            "Content-Type": f"multipart/form-data; boundary={boundary}",
-        },
-        method="POST",
-    )
+    req = request.Request(f"{base_url}/api/v1/entities/import", data=payload.getvalue(),
+                          headers={"Authorization": token,
+                                   "Content-Type": f"multipart/form-data; boundary={boundary}"},
+                          method="POST")
     try:
         with request.urlopen(req, timeout=300) as resp:
             return resp.status, resp.read().decode(errors="replace")
@@ -176,22 +192,29 @@ def upload_import(base_url, token, tsv_text):
 def main():
     p = argparse.ArgumentParser(description="Import a Notion home-inventory export into Homebox.")
     p.add_argument("--zip", required=True, help="Path to the Notion export .zip")
-    p.add_argument("--url", default=os.environ.get("HOMEBOX_URL", "http://localhost:3100"),
-                   help="Homebox base URL (default: http://localhost:3100)")
-    p.add_argument("--username", default=os.environ.get("HOMEBOX_USER"),
-                   help="Homebox login email (or env HOMEBOX_USER)")
-    p.add_argument("--password", default=os.environ.get("HOMEBOX_PASS"),
-                   help="Homebox login password (or env HOMEBOX_PASS)")
-    p.add_argument("--default-location", default="Unsorted",
-                   help="Location to use when a row has no Location (default: Unsorted)")
-    p.add_argument("--dry-run", action="store_true",
-                   help="Print the generated Homebox TSV and exit (no upload)")
+    p.add_argument("--url", default=os.environ.get("HOMEBOX_URL", "http://localhost:3100"))
+    p.add_argument("--username", default=os.environ.get("HOMEBOX_USER"))
+    p.add_argument("--password", default=os.environ.get("HOMEBOX_PASS"))
+    p.add_argument("--default-location", default="Unsorted")
+    p.add_argument("--csv-name", help="Substring to pick a specific CSV when several exist")
+    p.add_argument("--prefer", default="inventory", help="Preferred CSV name substring (default: inventory)")
+    p.add_argument("--name-col"); p.add_argument("--brand-col")
+    p.add_argument("--owner-col"); p.add_argument("--location-col")
+    p.add_argument("--dry-run", action="store_true", help="Print the generated TSV and exit")
     p.add_argument("--save-tsv", help="Also write the generated TSV to this path")
     args = p.parse_args()
 
-    csv_bytes, member = find_csv_in_zip(args.zip)
-    log(f"Reading '{member}' from {args.zip}")
-    tsv_text, count = build_tsv(csv_bytes, args.default_location)
+    csv_bytes, member = find_inventory_csv(args.zip, prefer=args.prefer.lower(), csv_name=args.csv_name)
+    log(f"Using CSV: {member}")
+
+    reader_headers = csv.DictReader(io.StringIO(csv_bytes.decode("utf-8-sig"))).fieldnames
+    cols = resolve_columns(reader_headers, {
+        "name": args.name_col, "brand": args.brand_col,
+        "owner": args.owner_col, "location": args.location_col,
+    })
+    log("Column mapping: " + ", ".join(f"{k}='{v}'" for k, v in cols.items()))
+
+    tsv_text, count = build_tsv(csv_bytes, cols, args.default_location)
     log(f"Prepared {count} item(s) for import.")
 
     if args.save_tsv:
