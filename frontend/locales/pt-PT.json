@@ -400,6 +400,7 @@
         "purchase_date": "Data de Compra",
         "purchase_details": "Detalhes da Compra",
         "purchase_price": "Preço de Compra",
+        "tags": "Etiquetas",
         "purchased_from": "Comprado Em",
         "quantity": "Quantidade",
         "query_id": "A Consultar Número de ID de Ativo: { id }",

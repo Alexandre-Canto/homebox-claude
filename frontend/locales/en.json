@@ -619,6 +619,7 @@
         "purchase_date": "Purchase Date",
         "purchase_details": "Purchase Details",
         "purchase_price": "Purchase Price",
+        "tags": "Tags",
         "purchased_from": "Purchased From",
         "quantity": "Quantity",
         "query_id": "Querying Asset ID Number: { id }",

@@ -8,6 +8,8 @@ import type { EntitySummary } from "~/lib/api/types/data-contracts";
 
 import Currency from "~/components/global/Currency.vue";
 import DateTime from "~/components/global/DateTime.vue";
+import TagChip from "~/components/Tag/Chip.vue";
+import type { TagSummary } from "~/lib/api/types/data-contracts";
 import { cn } from "~/lib/utils";
 
 /**
@@ -140,6 +142,23 @@ export function makeColumns({
         ),
       cell: ({ row }) =>
         h("div", { class: "text-center" }, h(Currency, { amount: Number(row.getValue("purchasePrice")) })),
+    },
+    {
+      id: "tags",
+      accessorKey: "tags",
+      enableSorting: false,
+      header: () => h("div", { class: "px-4" }, t("items.tags")),
+      cell: ({ row }) => {
+        const tags = (row.getValue("tags") as TagSummary[]) ?? [];
+        if (tags.length === 0) {
+          return h("div", { class: "text-sm text-muted-foreground" }, "");
+        }
+        return h(
+          "div",
+          { class: "flex flex-wrap items-center gap-1" },
+          tags.map(tag => h(TagChip, { key: tag.id, tag, size: "sm" }))
+        );
+      },
     },
     {
       id: "location",

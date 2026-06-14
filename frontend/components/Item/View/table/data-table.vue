@@ -43,18 +43,25 @@
   const preferences = useViewPreferences();
   const defaultPageSize = preferences.value.itemsPerTablePage;
   const tableHeadersData = preferences.value.tableHeaders;
-  const defaultVisible = ["name", "quantity", "insured", "purchasePrice"];
+  const defaultVisible = ["name", "quantity", "insured", "purchasePrice", "tags"];
 
-  const tableHeaders = computed(
-    () =>
-      tableHeadersData ??
-      props.columns
-        .filter(c => c.enableHiding !== false)
-        .map(c => ({
-          value: c.id!,
-          enabled: defaultVisible.includes(c.id ?? ""),
-        }))
-  );
+  const tableHeaders = computed(() => {
+    const hideable = props.columns.filter(c => c.enableHiding !== false);
+    const fromDefaults = hideable.map(c => ({
+      value: c.id!,
+      enabled: defaultVisible.includes(c.id ?? ""),
+    }));
+
+    if (!tableHeadersData) {
+      return fromDefaults;
+    }
+
+    // Merge in any columns added after the user's preferences were saved,
+    // so newly introduced columns still appear in the controls.
+    const known = new Set(tableHeadersData.map(h => h.value));
+    const missing = fromDefaults.filter(h => !known.has(h.value));
+    return [...tableHeadersData, ...missing];
+  });
 
   const sorting = ref<SortingState>([]);
   const columnOrder = ref<string[]>([
