@@ -3,37 +3,72 @@
 @tailwind utilities;
 
 @layer base {
+  /* Claude-style light theme (default). Warm cream surfaces, clay accent. */
   :root,.homebox {
-    --background: 0 0% 100%;
-    --background-accent: 0 0% 81%;
-    --foreground: 0 0% 20%;
-    --primary: 139 16% 43%;
-    --primary-foreground: 139 100% 89%;
-    --secondary: 77 8% 17%;
-    --secondary-foreground: 76 18% 83%;
-    --accent: 97 37% 93%;
-    --accent-foreground: 97 31% 19%;
-    --muted: 0 0% 90%;
-    --muted-foreground: 0 0% 20%;
-    --card: 0 0% 100%;
-    --card-foreground: 0 0% 20%;
-    --popover: 0 0% 100%;
-    --popover-foreground: 0 0% 20%;
-    --destructive: 0 91% 71%;
-    --destructive-foreground: 0 100% 14%;
-    --input: 0 0% 81%;
-    --border: 0 0% 81%;
-    --ring: 139 16% 43%;
-    --sidebar-background: 0 0% 90%;
-    --sidebar-foreground: 0 0% 20%;
-    --sidebar-primary: 139 16% 43%;
-    --sidebar-primary-foreground: 139 100% 89%;
-    --sidebar-accent: 0 0% 81%;
-    --sidebar-accent-foreground: 0 0% 20%;
-    --sidebar-border: 0 0% 81%;
-    --sidebar-ring: 0 0% 81%;
+    --background: 48 33% 97%;
+    --background-accent: 48 24% 92%;
+    --foreground: 40 6% 16%;
+    --primary: 15 53% 52%;
+    --primary-foreground: 48 33% 97%;
+    --secondary: 47 22% 91%;
+    --secondary-foreground: 40 6% 16%;
+    --accent: 18 50% 92%;
+    --accent-foreground: 15 52% 31%;
+    --muted: 47 22% 91%;
+    --muted-foreground: 45 5% 42%;
+    --card: 45 33% 99%;
+    --card-foreground: 40 6% 16%;
+    --popover: 45 33% 99%;
+    --popover-foreground: 40 6% 16%;
+    --destructive: 9 60% 49%;
+    --destructive-foreground: 48 33% 97%;
+    --input: 45 16% 86%;
+    --border: 45 18% 87%;
+    --ring: 15 53% 52%;
+    --sidebar-background: 48 24% 92%;
+    --sidebar-foreground: 40 6% 16%;
+    --sidebar-primary: 15 53% 52%;
+    --sidebar-primary-foreground: 48 33% 97%;
+    --sidebar-accent: 18 50% 92%;
+    --sidebar-accent-foreground: 15 52% 31%;
+    --sidebar-border: 45 18% 87%;
+    --sidebar-ring: 15 53% 52%;
 
-    --radius: 0.5rem;
+    --radius: 0.625rem;
+}
+
+  /* Claude-style dark theme. Deep warm charcoal, brighter clay accent. */
+  .theme-dark {
+    --background: 30 3% 14%;
+    --background-accent: 40 3% 11%;
+    --foreground: 48 17% 89%;
+    --primary: 15 63% 60%;
+    --primary-foreground: 20 30% 10%;
+    --secondary: 60 2% 18%;
+    --secondary-foreground: 48 17% 89%;
+    --accent: 20 13% 20%;
+    --accent-foreground: 24 60% 80%;
+    --muted: 60 2% 18%;
+    --muted-foreground: 45 7% 63%;
+    --card: 60 2% 18%;
+    --card-foreground: 48 17% 89%;
+    --popover: 60 2% 18%;
+    --popover-foreground: 48 17% 89%;
+    --destructive: 9 55% 55%;
+    --destructive-foreground: 48 17% 95%;
+    --input: 45 5% 24%;
+    --border: 45 5% 22%;
+    --ring: 15 63% 60%;
+    --sidebar-background: 40 3% 11%;
+    --sidebar-foreground: 48 17% 89%;
+    --sidebar-primary: 15 63% 60%;
+    --sidebar-primary-foreground: 20 30% 10%;
+    --sidebar-accent: 20 13% 20%;
+    --sidebar-accent-foreground: 24 60% 80%;
+    --sidebar-border: 45 5% 22%;
+    --sidebar-ring: 15 63% 60%;
+
+    --radius: 0.625rem;
 }
 
   /*
@@ -961,6 +996,14 @@
     @apply bg-background text-foreground;
     width: 100%;
     overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    letter-spacing: -0.01em;
+  }
+  /* Claude-style editorial serif for page-level titles */
+  h1 {
+    @apply font-serif;
+    letter-spacing: -0.02em;
   }
 }
 

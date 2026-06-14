@@ -1,6 +1,7 @@
 services:
   homebox:
-    image: homebox
+    image: homebox-claude
+    container_name: homebox-claude
     build:
       context: .
       dockerfile: ./Dockerfile
@@ -12,7 +13,15 @@ services:
             - linux/amd64
             - linux/arm64
             - linux/arm
+    restart: unless-stopped
     environment:
       - HBOX_LOGGER_LEVEL=-1
+      - HBOX_OPTIONS_ALLOW_REGISTRATION=true
+    volumes:
+      - homebox-data:/data
     ports:
       - 3100:7745
+
+volumes:
+  homebox-data:
+    driver: local

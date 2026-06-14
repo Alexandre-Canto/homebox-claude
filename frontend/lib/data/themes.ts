@@ -41,6 +41,10 @@ export const themes: ThemeOption[] = [
     value: "homebox",
   },
   {
+    label: "Dark",
+    value: "dark",
+  },
+  {
     label: "Garden",
     value: "garden",
   },
